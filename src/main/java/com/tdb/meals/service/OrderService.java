@@ -15,7 +15,6 @@ import com.tdb.meals.exception.ResourceNotFoundException;
 import com.tdb.meals.repository.MealOrderRepository;
 import com.tdb.meals.repository.MealTypeRepository;
 import com.tdb.meals.util.PhoneNumberNormalizer;
-import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -25,7 +24,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -90,18 +88,12 @@ public class OrderService {
     public OrderSearchResponse search(Long centreId, LocalDate serviceDate, OrderStatus status, String phone,
                                       int page, int size) {
         String normalizedPhone = phone == null || phone.isBlank() ? null : PhoneNumberNormalizer.normalize(phone);
-        Specification<MealOrder> specification = (root, query, criteriaBuilder) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            predicates.add(criteriaBuilder.equal(root.get("centreId"), centreId));
-            predicates.add(criteriaBuilder.equal(root.get("serviceDate"), serviceDate));
-            if (status != null) {
-                predicates.add(criteriaBuilder.equal(root.get("status"), status));
-            }
-            if (normalizedPhone != null) {
-                predicates.add(criteriaBuilder.equal(root.get("phone"), normalizedPhone));
-            }
-            return criteriaBuilder.and(predicates.toArray(Predicate[]::new));
-        };
+        Specification<MealOrder> specification = (root, query, criteriaBuilder) -> criteriaBuilder.and(
+                criteriaBuilder.equal(root.get("centreId"), centreId),
+                criteriaBuilder.equal(root.get("serviceDate"), serviceDate),
+                status == null ? criteriaBuilder.conjunction() : criteriaBuilder.equal(root.get("status"), status),
+                normalizedPhone == null ? criteriaBuilder.conjunction()
+                        : criteriaBuilder.equal(root.get("phone"), normalizedPhone));
 
         PageRequest pageRequest = PageRequest.of(page, size,
                 Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));

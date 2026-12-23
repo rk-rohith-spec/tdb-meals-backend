@@ -103,14 +103,14 @@ The repository has a runnable Java 17 Spring Boot 3 foundation with H2 migration
 - Update `README.md` with prerequisites, run/test commands, and placeholders for the four PR links.
 - Commit this initial project setup to `main`; reserve all feature work for the four required PRs.
 
-### * Step 2: Implement P1 meal types and order placement
+### ✓ Step 2: Implement P1 meal types and order placement
 The first feature PR supports meal management, validated order creation, retrieval, and consistent JSON errors.
 - On a branch from `main`, add meal type, order, and order-line entities, repositories, DTO validation, services, and REST endpoints.
 - Calculate totals server-side and retain each purchased unit price on its order line; reject inactive meal types and invalid requests.
 - Add a centralized `@RestControllerAdvice` error contract and tests for successful orders, retrieval, validation, and inactive meals.
 - Use the PR template, document the `1,560` arithmetic assumption and P1 changelog entry, state the suggested version impact, review/address a line comment, merge, then update `main`.
 
-###   Step 3: Implement P2 indexed order search and pagination
+### * Step 3: Implement P2 indexed order search and pagination
 The second feature PR provides centre-scoped order filtering with deterministic pages and supporting indexes.
 - Add the search endpoint for centre, service date, status, and exact normalized phone filters, with page and size parameters.
 - Implement repository filtering and deterministic `createdAt`/`id` ordering; add Flyway indexes for common centre/date/status and centre/phone searches.

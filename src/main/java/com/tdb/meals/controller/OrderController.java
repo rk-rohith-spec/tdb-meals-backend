@@ -40,4 +40,9 @@ public class OrderController {
     public OrderResponse getById(@PathVariable @Positive Long orderId) {
         return orderService.getById(orderId);
     }
+
+    @PostMapping("/{orderId}/cancel")
+    public OrderResponse cancel(@PathVariable @Positive Long orderId) {
+        return orderService.cancel(orderId);
+    }
 }

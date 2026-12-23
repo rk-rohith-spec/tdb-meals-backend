@@ -74,6 +74,10 @@ public class MealOrder {
         line.setOrder(this);
     }
 
+    public void cancel() {
+        status = OrderStatus.CANCELLED;
+    }
+
     @PrePersist
     void setCreatedAt() {
         if (createdAt == null) {

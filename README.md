@@ -48,6 +48,10 @@ GET /api/centres/{centreId}/orders?date=YYYY-MM-DD&status=PLACED&phone=...&page=
 
 Each order reserves its meal quantities for the centre and service date in the same transaction as the order. If a request exceeds the available capacity, the API returns `409 Conflict` and saves neither the order nor any partial reservations. The daily limit is snapshotted when the first order initializes usage for a meal and service date; changing a meal's limit later applies to service dates that have not yet been initialized, not to that existing date.
 
+## Cancellation and collection reports
+
+Cancel an order with `POST /api/orders/{orderId}/cancel`. Cancellation is safe to repeat: an already-cancelled order remains cancelled and its capacity is not released a second time. Get a centre's daily collection with `GET /api/centres/{centreId}/reports/daily-collection?date=YYYY-MM-DD`; the response includes the total, quantity and amount by meal type, and excludes cancelled orders. Report amounts use each order line's saved unit price and the order's `LocalDate` service date, so historical prices remain stable and an order assigned to a date is reported on that date (including dates whose service begins at 00:15 IST).
+
 ## Changelog and versioning
 
 See [`CHANGELOG.md`](CHANGELOG.md) for user-visible changes and [`version.properties`](version.properties) for the current project version. Update the changelog's `[Unreleased]` section in each user-facing PR and complete the changelog and version-impact sections in the pull-request template.

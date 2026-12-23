@@ -34,6 +34,16 @@ mvn clean verify
 
 The application listens on port `8080` by default. Override it with `SERVER_PORT`. OpenAPI documentation will be available at `/swagger-ui.html` when the service is running.
 
+## Order search
+
+Search a centre's orders for a required service date with optional status and exact normalized phone filters:
+
+```text
+GET /api/centres/{centreId}/orders?date=YYYY-MM-DD&status=PLACED&phone=...&page=0&size=20
+```
+
+`page` is zero-based (default `0`) and `size` defaults to `20` with a maximum of `100`. Results are sorted newest first by `createdAt`, then by order ID for stable pagination. Phone searches match the normalized stored number exactly; spaces, parentheses, periods, and hyphens are ignored. URL-encode a leading `+` in a phone query (for example, `%2B919876543210`).
+
 ## Changelog and versioning
 
 See [`CHANGELOG.md`](CHANGELOG.md) for user-visible changes and [`version.properties`](version.properties) for the current project version. Update the changelog's `[Unreleased]` section in each user-facing PR and complete the changelog and version-impact sections in the pull-request template.

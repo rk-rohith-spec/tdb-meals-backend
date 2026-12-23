@@ -13,11 +13,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.hamcrest.Matchers.hasKey;
@@ -44,6 +47,9 @@ class MealAndOrderApiIntegrationTest {
 
     @Autowired
     private MealOrderRepository mealOrderRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @BeforeEach
     void clearData() {
@@ -232,10 +238,114 @@ class MealAndOrderApiIntegrationTest {
         assertEquals(expectedTotal, mealOrderRepository.findById(orderId).orElseThrow().getTotal());
     }
 
+    @Test
+    void searchesOrdersByCentreDateStatusAndExactNormalizedPhone() throws Exception {
+        long mealTypeId = createMealType(42, "Breakfast", new BigDecimal("40.00"), true, null);
+        LocalDate serviceDate = LocalDate.of(2026, 12, 23);
+        long matchingOrderId = createOrder(42, serviceDate, "+91 98765-43210", mealTypeId);
+        createOrder(42, serviceDate, "+91 98765-43211", mealTypeId);
+        createOrder(42, serviceDate.minusDays(1), "+91 98765-43210", mealTypeId);
+        long otherCentreMealTypeId = createMealType(43, "Breakfast", new BigDecimal("40.00"), true, null);
+        createOrder(43, serviceDate, "+91 98765-43210", otherCentreMealTypeId);
+        long cancelledOrderId = createOrder(42, serviceDate, "+91 98765-43210", mealTypeId);
+        jdbcTemplate.update("UPDATE meal_orders SET status = 'CANCELLED' WHERE id = ?", cancelledOrderId);
+
+        mockMvc.perform(get("/api/centres/42/orders")
+                        .param("date", serviceDate.toString())
+                        .param("status", "PLACED")
+                        .param("phone", "+91 (98765) 43210"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(matchingOrderId))
+                .andExpect(jsonPath("$.content[0].phone").value("+919876543210"))
+                .andExpect(jsonPath("$.totalElements").value(1));
+
+        mockMvc.perform(get("/api/centres/42/orders")
+                        .param("date", serviceDate.toString())
+                        .param("status", "CANCELLED")
+                        .param("phone", "+919876543210"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(cancelledOrderId));
+    }
+
+    @Test
+    void returnsDeterministicAdjacentPagesWithoutGapsOrDuplicates() throws Exception {
+        long mealTypeId = createMealType(42, "Breakfast", new BigDecimal("40.00"), true, null);
+        LocalDate serviceDate = LocalDate.of(2026, 12, 23);
+        List<Long> insertedIds = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            long orderId = createOrder(42, serviceDate, "9876543210", mealTypeId);
+            insertedIds.add(orderId);
+            jdbcTemplate.update("UPDATE meal_orders SET created_at = "
+                    + "TIMESTAMP WITH TIME ZONE '2026-12-23 09:00:00+00:00' WHERE id = ?", orderId);
+        }
+
+        List<Long> actualIds = new ArrayList<>();
+        for (int page = 0; page < 3; page++) {
+            MvcResult result = mockMvc.perform(get("/api/centres/42/orders")
+                            .param("date", serviceDate.toString())
+                            .param("page", String.valueOf(page))
+                            .param("size", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.page").value(page))
+                    .andExpect(jsonPath("$.size").value(2))
+                    .andExpect(jsonPath("$.totalElements").value(5))
+                    .andExpect(jsonPath("$.totalPages").value(3))
+                    .andReturn();
+            JsonNode content = objectMapper.readTree(result.getResponse().getContentAsString()).get("content");
+            for (JsonNode order : content) {
+                actualIds.add(order.get("id").asLong());
+            }
+        }
+
+        List<Long> expectedIds = new ArrayList<>(insertedIds);
+        Collections.reverse(expectedIds);
+        assertEquals(expectedIds, actualIds);
+    }
+
+    @Test
+    void rejectsInvalidOrderSearchParametersWithSharedErrorShape() throws Exception {
+        mockMvc.perform(get("/api/centres/42/orders").param("date", "not-a-date"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.path").value("/api/centres/42/orders"));
+
+        mockMvc.perform(get("/api/centres/42/orders")
+                        .param("date", "2026-12-23")
+                        .param("status", "UNKNOWN"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.path").value("/api/centres/42/orders"));
+
+        mockMvc.perform(get("/api/centres/42/orders")
+                        .param("date", "2026-12-23")
+                        .param("size", "101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.path").value("/api/centres/42/orders"));
+
+        mockMvc.perform(get("/api/centres/42/orders"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.validationErrors.date").value("This parameter is required"));
+    }
+
     private long createMealType(long centreId, String name, BigDecimal price, boolean active,
                                 Integer dailyLimit) throws Exception {
         MealTypeRequest request = new MealTypeRequest(name, price, active, dailyLimit);
         MvcResult result = mockMvc.perform(post("/api/centres/{centreId}/meal-types", centreId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asLong();
+    }
+
+    private long createOrder(long centreId, LocalDate serviceDate, String phone, long mealTypeId) throws Exception {
+        CreateOrderRequest request = new CreateOrderRequest(centreId, serviceDate, "A Pilgrim", phone,
+                "Main Dining Hall", List.of(new OrderItemRequest(mealTypeId, 1)));
+        MvcResult result = mockMvc.perform(post("/api/orders")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())

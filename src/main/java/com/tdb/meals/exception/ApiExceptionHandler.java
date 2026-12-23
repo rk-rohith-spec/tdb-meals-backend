@@ -8,9 +8,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -34,6 +36,20 @@ public class ApiExceptionHandler {
                                                            HttpServletRequest request) {
         return createResponse(HttpStatus.BAD_REQUEST, "Request validation failed", request,
                 Map.of("request", "One or more request parameters are invalid"));
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiError> handleTypeMismatch(MethodArgumentTypeMismatchException exception,
+                                                       HttpServletRequest request) {
+        return createResponse(HttpStatus.BAD_REQUEST, "Request parameter is invalid", request,
+                Map.of("request", "One or more request parameters are invalid"));
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ApiError> handleMissingRequestParameter(MissingServletRequestParameterException exception,
+                                                                 HttpServletRequest request) {
+        return createResponse(HttpStatus.BAD_REQUEST, "Request validation failed", request,
+                Map.of(exception.getParameterName(), "This parameter is required"));
     }
 
     @ExceptionHandler(ConstraintViolationException.class)

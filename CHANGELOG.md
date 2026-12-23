@@ -11,3 +11,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Centre-scoped meal-type management with active state and optional daily limits.
 - Validated meal order placement and lookup with server-calculated totals, saved unit-price snapshots, and a consistent JSON error response.
 - Centre-scoped order search with exact normalized phone filtering, stable pagination, and indexed query paths.
+- Atomic daily meal-capacity reservations that prevent overbooking under concurrent order requests.

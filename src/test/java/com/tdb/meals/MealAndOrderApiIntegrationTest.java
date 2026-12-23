@@ -22,6 +22,12 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 
 import static org.hamcrest.Matchers.hasKey;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -53,6 +59,7 @@ class MealAndOrderApiIntegrationTest {
 
     @BeforeEach
     void clearData() {
+        jdbcTemplate.update("DELETE FROM daily_meal_usage");
         mealOrderRepository.deleteAll();
         mealTypeRepository.deleteAll();
     }
@@ -331,6 +338,133 @@ class MealAndOrderApiIntegrationTest {
                 .andExpect(jsonPath("$.validationErrors.date").value("This parameter is required"));
     }
 
+    @Test
+    void enforcesDailyLimitAndAllowsRemainingCapacity() throws Exception {
+        long mealTypeId = createMealType(42, "Breakfast", new BigDecimal("40.00"), true, 5);
+        LocalDate serviceDate = LocalDate.of(2026, 12, 23);
+
+        createOrder(42, serviceDate, "9876543210", mealTypeId, 4);
+
+        CreateOrderRequest overLimitRequest = new CreateOrderRequest(42L, serviceDate, "A Pilgrim",
+                "9876543211", "Main Dining Hall", List.of(new OrderItemRequest(mealTypeId, 2)));
+        mockMvc.perform(post("/api/orders")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(overLimitRequest)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409));
+
+        createOrder(42, serviceDate, "9876543212", mealTypeId, 1);
+
+        assertEquals(5L, jdbcTemplate.queryForObject("""
+                SELECT reserved_quantity FROM daily_meal_usage
+                WHERE centre_id = ? AND meal_type_id = ? AND service_date = ?
+                """, Long.class, 42L, mealTypeId, serviceDate));
+        assertEquals(2L, mealOrderRepository.count());
+    }
+
+    @Test
+    void rollsBackEarlierMealReservationsWhenAnotherMealIsAtCapacity() throws Exception {
+        long availableMealId = createMealType(42, "Breakfast", new BigDecimal("40.00"), true, 5);
+        long fullMealId = createMealType(42, "Lunch", new BigDecimal("760.00"), true, 1);
+        LocalDate serviceDate = LocalDate.of(2026, 12, 23);
+        createOrder(42, serviceDate, "9876543210", fullMealId);
+
+        CreateOrderRequest request = new CreateOrderRequest(42L, serviceDate, "A Pilgrim", "9876543211",
+                "Main Dining Hall", List.of(new OrderItemRequest(availableMealId, 2),
+                new OrderItemRequest(fullMealId, 1)));
+        mockMvc.perform(post("/api/orders")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isConflict());
+
+        assertEquals(0L, jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM daily_meal_usage
+                WHERE centre_id = ? AND meal_type_id = ? AND service_date = ?
+                """, Long.class, 42L, availableMealId, serviceDate));
+        assertEquals(1L, mealOrderRepository.count());
+    }
+
+    @Test
+    void snapshotsDailyLimitWhenUsageIsFirstInitialized() throws Exception {
+        long mealTypeId = createMealType(42, "Breakfast", new BigDecimal("40.00"), true, 5);
+        LocalDate serviceDate = LocalDate.of(2026, 12, 23);
+        createOrder(42, serviceDate, "9876543210", mealTypeId, 4);
+
+        MealTypeRequest updatedMeal = new MealTypeRequest("Breakfast", new BigDecimal("40.00"), true, 10);
+        mockMvc.perform(put("/api/centres/42/meal-types/{mealTypeId}", mealTypeId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(updatedMeal)))
+                .andExpect(status().isOk());
+
+        CreateOrderRequest existingDateRequest = new CreateOrderRequest(42L, serviceDate, "A Pilgrim",
+                "9876543211", "Main Dining Hall", List.of(new OrderItemRequest(mealTypeId, 2)));
+        mockMvc.perform(post("/api/orders")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(existingDateRequest)))
+                .andExpect(status().isConflict());
+
+        createOrder(42, serviceDate.plusDays(1), "9876543212", mealTypeId, 10);
+
+        assertEquals(5, jdbcTemplate.queryForObject("""
+                SELECT limit_quantity FROM daily_meal_usage
+                WHERE centre_id = ? AND meal_type_id = ? AND service_date = ?
+                """, Integer.class, 42L, mealTypeId, serviceDate));
+        assertEquals(10, jdbcTemplate.queryForObject("""
+                SELECT limit_quantity FROM daily_meal_usage
+                WHERE centre_id = ? AND meal_type_id = ? AND service_date = ?
+                """, Integer.class, 42L, mealTypeId, serviceDate.plusDays(1)));
+    }
+
+    @Test
+    void limitsTwentyConcurrentOrdersToFiveReservations() throws Exception {
+        long mealTypeId = createMealType(42, "Breakfast", new BigDecimal("40.00"), true, 5);
+        LocalDate serviceDate = LocalDate.of(2026, 12, 23);
+        CreateOrderRequest request = new CreateOrderRequest(42L, serviceDate, "A Pilgrim", "9876543210",
+                "Main Dining Hall", List.of(new OrderItemRequest(mealTypeId, 1)));
+        String requestBody = objectMapper.writeValueAsString(request);
+        int requestCount = 20;
+        ExecutorService executor = Executors.newFixedThreadPool(requestCount);
+        CountDownLatch ready = new CountDownLatch(requestCount);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try {
+            List<Future<Integer>> responses = IntStream.range(0, requestCount)
+                    .mapToObj(index -> executor.submit(() -> {
+                        ready.countDown();
+                        if (!start.await(10, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("Timed out waiting to start concurrent requests");
+                        }
+                        return mockMvc.perform(post("/api/orders")
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(requestBody))
+                                .andReturn().getResponse().getStatus();
+                    }))
+                    .toList();
+
+            assertTrue(ready.await(10, TimeUnit.SECONDS), "All requests should be ready before starting");
+            start.countDown();
+
+            List<Integer> statuses = new ArrayList<>();
+            for (Future<Integer> response : responses) {
+                statuses.add(response.get(30, TimeUnit.SECONDS));
+            }
+
+            assertEquals(requestCount, statuses.size());
+            assertEquals(5L, statuses.stream().filter(statusCode -> statusCode == 201).count());
+            assertEquals(15L, statuses.stream().filter(statusCode -> statusCode == 409).count());
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS), "Request workers should terminate");
+        }
+
+        assertEquals(5L, mealOrderRepository.count());
+        assertEquals(5L, jdbcTemplate.queryForObject("""
+                SELECT reserved_quantity FROM daily_meal_usage
+                WHERE centre_id = ? AND meal_type_id = ? AND service_date = ?
+                """, Long.class, 42L, mealTypeId, serviceDate));
+    }
+
     private long createMealType(long centreId, String name, BigDecimal price, boolean active,
                                 Integer dailyLimit) throws Exception {
         MealTypeRequest request = new MealTypeRequest(name, price, active, dailyLimit);
@@ -343,8 +477,13 @@ class MealAndOrderApiIntegrationTest {
     }
 
     private long createOrder(long centreId, LocalDate serviceDate, String phone, long mealTypeId) throws Exception {
+        return createOrder(centreId, serviceDate, phone, mealTypeId, 1);
+    }
+
+    private long createOrder(long centreId, LocalDate serviceDate, String phone, long mealTypeId, int quantity)
+            throws Exception {
         CreateOrderRequest request = new CreateOrderRequest(centreId, serviceDate, "A Pilgrim", phone,
-                "Main Dining Hall", List.of(new OrderItemRequest(mealTypeId, 1)));
+                "Main Dining Hall", List.of(new OrderItemRequest(mealTypeId, quantity)));
         MvcResult result = mockMvc.perform(post("/api/orders")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))

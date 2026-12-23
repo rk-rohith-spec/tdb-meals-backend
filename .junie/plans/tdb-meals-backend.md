@@ -33,7 +33,11 @@ Build the vegetarian meal coupon ordering REST API described in `TDB.pdf` as a J
 - Test the supplied arithmetic as `2 × 760 + 1 × 40 = 1,560`; the PDF text says `160`, which conflicts with the stated quantities and prices. Record this correction as an explicit assumption in the P1 PR.
 - Persist the ordered unit price on each order line so later meal-price changes do not alter historical order/report totals. Use decimal monetary values with two-place precision (paisa), not floating point.
 - Use the selected service date (`LocalDate`) for order filtering and reporting; interpret any instant-to-business-date conversion in `Asia/Kolkata`.
-- Treat a phone filter as an exact normalized phone-number match unless the assessment walkthrough clarifies otherwise.
+- Accept Indian mobile numbers in local ten-digit form or with the `+91` country code, allow common formatting separators, and normalize stored/search values to E.164 (`+91` plus ten digits). Reject other country codes and invalid mobile prefixes.
+- Treat a phone filter as an exact match after applying the same normalization used for order creation.
+- Report meal names from the order-line snapshot so renaming a meal does not rewrite historical reports. The daily collection amount is the expected value of placed orders, not payment settlement; use explicit `totalAmount` and `expectedCollectionAmount` API names while retaining the assessment route.
+- Require `vegetarian: true` as an explicit centre declaration for meal types; it is an attestation, not ingredient verification.
+- Map unmapped routes, unsupported methods, and unsupported media types to their standard `404`, `405`, and `415` statuses using the shared JSON error shape.
 
 ### Git & Submission Requirements
 - Add the base project to `main` as the initial setup only. Implement P1–P4 in separate branches, each based on the latest `main`, and submit a separate PR using the PDF’s template.
@@ -55,7 +59,7 @@ The repository currently contains only a three-line `README.md` and a Java-orien
 - `GET/POST /api/centres/{centreId}/meal-types` and `PUT /api/centres/{centreId}/meal-types/{mealTypeId}` for meal type management.
 - `POST /api/orders` and `GET /api/orders/{orderId}` for order placement and lookup.
 - `GET /api/centres/{centreId}/orders?date=&status=&phone=&page=&size=` for filtered, paginated search.
-- `POST /api/orders/{orderId}/cancel` and `GET /api/centres/{centreId}/reports/daily-collection?date=` for cancellation and reporting.
+- `POST /api/orders/{orderId}/cancel` and `GET /api/centres/{centreId}/reports/daily-collection?date=` for cancellation and expected-collection reporting (`expectedCollectionAmount` values).
 - Model meal type, order, order line (quantity and price snapshot), and daily meal usage. Validate request DTOs at the HTTP boundary; map validation, not-found, inactive-meal, and capacity failures through one `@RestControllerAdvice` JSON error format.
 
 ### Architecture Diagram
@@ -88,10 +92,11 @@ G --> D
 - Cover each feature in its corresponding PR; keep the P3 concurrency test against H2 so it verifies the chosen atomic-update behavior.
 
 ### Key Scenarios
-- P1: create/manage active and inactive meals; create and retrieve an order; verify server totals, validation, inactive-meal rejection, and the shared JSON error shape.
+- P1: create/manage active and inactive meals; create and retrieve an order; verify server `totalAmount`, validation, inactive-meal rejection, and the shared JSON error shape.
 - P2: combine centre/date/status/phone filters; verify exact phone matches, deterministic ordering, and adjacent pages without duplicate or missing records on a fixed dataset.
 - P3: with a limit of five, submit 20 simultaneous one-unit orders and assert exactly five succeed; also verify the specified four-plus-two rejection and four-plus-one success cases.
-- P4: cancel an order once, reject or safely ignore repeat cancellation, confirm capacity is available again, exclude the cancelled order from collection totals/counts, and verify meal subtotals sum to the report total.
+- P4: cancel an order once, reject or safely ignore repeat cancellation, confirm capacity is available again, exclude the cancelled order from expected-collection totals/counts, preserve meal-name snapshots, and verify meal subtotals sum to the report total.
+- Verify local and `+91` formatted Indian mobile inputs normalize identically; reject invalid numbers in both order creation and search. Confirm routing/media errors return shared JSON with `404`, `405`, and `415` statuses.
 - Verify a service-date order associated with `00:15` IST is included in that date’s report and money totals remain exact to two decimal places.
 
 # Delivery Steps
@@ -110,23 +115,23 @@ The first feature PR supports meal management, validated order creation, retriev
 - Add a centralized `@RestControllerAdvice` error contract and tests for successful orders, retrieval, validation, and inactive meals.
 - Use the PR template, document the `1,560` arithmetic assumption and P1 changelog entry, state the suggested version impact, review/address a line comment, merge, then update `main`.
 
-### * Step 3: Implement P2 indexed order search and pagination
+### ✓ Step 3: Implement P2 indexed order search and pagination
 The second feature PR provides centre-scoped order filtering with deterministic pages and supporting indexes.
 - Add the search endpoint for centre, service date, status, and exact normalized phone filters, with page and size parameters.
 - Implement repository filtering and deterministic `createdAt`/`id` ordering; add Flyway indexes for common centre/date/status and centre/phone searches.
 - Add integration tests for each filter and adjacent pages without duplicates or gaps on a fixed dataset.
 - Submit and review this as its own PR, address a specific-line comment, merge, and update `main`.
 
-###   Step 4: Implement P3 atomic daily capacity reservations
+### ✓ Step 4: Implement P3 atomic daily capacity reservations
 The third feature PR enforces per-centre, per-meal, per-date limits under concurrent order placement.
 - Add a daily usage table with a unique centre/meal/service-date key and a migration for its constraints/indexes.
 - In the order transaction, create or locate the usage row and conditionally increment reserved quantity only when capacity remains; roll back the order if reservation fails.
 - Add H2 integration tests for the four-plus-two rejection, four-plus-one success, and 20 concurrent requests with exactly five successes at a limit of five.
 - Submit and review the standalone P3 PR, address a specific-line comment, merge, and update `main`.
 
-###   Step 5: Implement P4 cancellation, collection reporting, and submission docs
+### * Step 5: Implement P4 cancellation, collection reporting, and submission docs
 The fourth feature PR releases capacity on cancellation and returns an accurate daily report, completing the assessment checklist.
 - Add transactional cancellation that changes status once and decrements the matching daily usage; ensure repeated cancellation cannot free capacity twice.
 - Add the centre/date report grouped by meal type with non-cancelled order totals and counts, using saved unit prices and decimal arithmetic.
-- Add tests for cancellation/report exclusion, released capacity, subtotal reconciliation, and `Asia/Kolkata` service-date handling; update the README with final run/test instructions and all four PR links.
+- Add tests for cancellation/report exclusion, released capacity, subtotal reconciliation, historical meal-name snapshots, and `Asia/Kolkata` service-date handling; update the README with expected-collection semantics, phone-number rules, final run/test instructions, and all four PR links.
 - Submit and review the standalone P4 PR, address a specific-line comment, merge, and run the complete test suite.

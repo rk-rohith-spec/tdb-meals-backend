@@ -42,15 +42,19 @@ Search a centre's orders for a required service date with optional status and ex
 GET /api/centres/{centreId}/orders?date=YYYY-MM-DD&status=PLACED&phone=...&page=0&size=20
 ```
 
-`page` is zero-based (default `0`) and `size` defaults to `20` with a maximum of `100`. Results are sorted newest first by `createdAt`, then by order ID for stable pagination. Phone searches match the normalized stored number exactly; spaces, parentheses, periods, and hyphens are ignored. URL-encode a leading `+` in a phone query (for example, `%2B919876543210`).
+`page` is zero-based (default `0`) and `size` defaults to `20` with a maximum of `100`. Results are sorted newest first by `createdAt`, then by order ID for stable pagination. Phone inputs must be valid Indian mobile numbers: ten digits beginning with `6`–`9`, either local or prefixed by `+91`. Spaces, parentheses, periods, and hyphens are accepted and ignored; values are stored and searched in canonical E.164 form (`+91` plus ten digits). URL-encode a leading `+` in a phone query (for example, `%2B919876543210`).
 
 ## Daily meal capacity
 
 Each order reserves its meal quantities for the centre and service date in the same transaction as the order. If a request exceeds the available capacity, the API returns `409 Conflict` and saves neither the order nor any partial reservations. The daily limit is snapshotted when the first order initializes usage for a meal and service date; changing a meal's limit later applies to service dates that have not yet been initialized, not to that existing date.
 
-## Cancellation and collection reports
+## Vegetarian meal types
 
-Cancel an order with `POST /api/orders/{orderId}/cancel`. Cancellation is safe to repeat: an already-cancelled order remains cancelled and its capacity is not released a second time. Get a centre's daily collection with `GET /api/centres/{centreId}/reports/daily-collection?date=YYYY-MM-DD`; the response includes the total, quantity and amount by meal type, and excludes cancelled orders. Report amounts use each order line's saved unit price and the order's `LocalDate` service date, so historical prices remain stable and an order assigned to a date is reported on that date (including dates whose service begins at 00:15 IST).
+The assessment domain is vegetarian-only. Meal-type create and update requests must explicitly include `"vegetarian": true`; false or missing values are rejected, and a database check constraint protects the same invariant. The API does not infer a meal's ingredients from its name, so centres remain responsible for ensuring that menu items declared vegetarian are actually vegetarian.
+
+## Cancellation and expected-collection reports
+
+Cancel an order with `POST /api/orders/{orderId}/cancel`. Cancellation is safe to repeat: an already-cancelled order remains cancelled and its capacity is not released a second time. Get a centre's daily expected collection with `GET /api/centres/{centreId}/reports/daily-collection?date=YYYY-MM-DD`; the response's `expectedCollectionAmount` and each meal type's `expectedCollectionAmount` represent the value of placed orders, not money received or settled (the API has no payment state). Cancelled orders are excluded. Report amounts use saved order-line prices and meal names with the order's `LocalDate` service date, so later menu edits do not rewrite historical results. An order assigned to a date is reported on that date (including dates whose service begins at 00:15 IST). Order responses expose the calculated order value as `totalAmount`.
 
 ## Changelog and versioning
 
@@ -66,7 +70,7 @@ For the supplied order example, `2 × 760 + 1 × 40` equals `1,560`; the PDF's `
 
 ## Pull requests
 
-- P1 — Meal types and order placement: TODO
-- P2 — Order search and pagination: TODO
-- P3 — Atomic daily capacity reservations: TODO
-- P4 — Cancellation and collection reporting: TODO
+- P1 — Meal types and order placement: [PR #1](https://github.com/rk-rohith-spec/tdb-meals-backend/pull/1)
+- P2 — Order search and pagination: [PR #2](https://github.com/rk-rohith-spec/tdb-meals-backend/pull/2)
+- P3 — Atomic daily capacity reservations: [PR #3](https://github.com/rk-rohith-spec/tdb-meals-backend/pull/3)
+- P4 — Cancellation and collection reporting: [PR #4](https://github.com/rk-rohith-spec/tdb-meals-backend/pull/4)

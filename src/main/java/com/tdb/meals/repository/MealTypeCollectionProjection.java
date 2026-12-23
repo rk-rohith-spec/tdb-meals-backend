@@ -10,5 +10,5 @@ public interface MealTypeCollectionProjection {
 
     Long getQuantity();
 
-    BigDecimal getTotalCollection();
+    BigDecimal getExpectedCollectionAmount();
 }

@@ -144,7 +144,7 @@ public class OrderService {
                         line.getQuantity(), line.getUnitPrice(), line.getLineTotal()))
                 .toList();
         return new OrderResponse(order.getId(), order.getCentreId(), order.getServiceDate(), order.getPilgrimName(),
-                order.getPhone(), order.getCollectionHall(), order.getStatus(), order.getTotal(),
+                order.getPhone(), order.getCollectionHall(), order.getStatus(), order.getTotalAmount(),
                 order.getCreatedAt(), lines);
     }
 }

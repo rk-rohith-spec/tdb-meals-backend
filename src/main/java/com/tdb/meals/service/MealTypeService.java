@@ -29,7 +29,7 @@ public class MealTypeService {
     @Transactional
     public MealTypeResponse create(Long centreId, MealTypeRequest request) {
         MealType mealType = new MealType(centreId, request.name().trim(), request.price(),
-                request.active(), request.dailyLimit());
+                request.active(), request.dailyLimit(), request.vegetarian());
         return toResponse(mealTypeRepository.save(mealType));
     }
 
@@ -38,12 +38,13 @@ public class MealTypeService {
         MealType mealType = mealTypeRepository.findByIdAndCentreId(mealTypeId, centreId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Meal type " + mealTypeId + " was not found for centre " + centreId));
-        mealType.update(request.name().trim(), request.price(), request.active(), request.dailyLimit());
+        mealType.update(request.name().trim(), request.price(), request.active(), request.dailyLimit(),
+                request.vegetarian());
         return toResponse(mealType);
     }
 
     private static MealTypeResponse toResponse(MealType mealType) {
         return new MealTypeResponse(mealType.getId(), mealType.getCentreId(), mealType.getName(),
-                mealType.getPrice(), mealType.isActive(), mealType.getDailyLimit());
+                mealType.getPrice(), mealType.isActive(), mealType.getDailyLimit(), mealType.isVegetarian());
     }
 }

@@ -24,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -35,10 +36,13 @@ public class OrderService {
 
     private final MealTypeRepository mealTypeRepository;
     private final MealOrderRepository mealOrderRepository;
+    private final DailyMealCapacityService dailyMealCapacityService;
 
-    public OrderService(MealTypeRepository mealTypeRepository, MealOrderRepository mealOrderRepository) {
+    public OrderService(MealTypeRepository mealTypeRepository, MealOrderRepository mealOrderRepository,
+                        DailyMealCapacityService dailyMealCapacityService) {
         this.mealTypeRepository = mealTypeRepository;
         this.mealOrderRepository = mealOrderRepository;
+        this.dailyMealCapacityService = dailyMealCapacityService;
     }
 
     @Transactional
@@ -66,6 +70,13 @@ public class OrderService {
             }
             total = total.add(mealType.getPrice().multiply(BigDecimal.valueOf(item.quantity())));
         }
+
+        Map<Long, Integer> quantitiesByMealId = new HashMap<>();
+        request.items().forEach(item -> quantitiesByMealId.put(item.mealTypeId(), item.quantity()));
+        mealTypes.stream()
+                .sorted(Comparator.comparing(MealType::getId))
+                .forEach(mealType -> dailyMealCapacityService.reserve(mealType, request.serviceDate(),
+                        quantitiesByMealId.get(mealType.getId())));
 
         MealOrder order = new MealOrder(request.centreId(), request.serviceDate(), request.pilgrimName().trim(),
                 PhoneNumberNormalizer.normalize(request.phone()), request.collectionHall().trim(), total);

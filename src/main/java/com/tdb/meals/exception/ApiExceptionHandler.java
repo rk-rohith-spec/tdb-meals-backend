@@ -79,6 +79,12 @@ public class ApiExceptionHandler {
         return createResponse(HttpStatus.UNPROCESSABLE_ENTITY, exception.getMessage(), request, Map.of());
     }
 
+    @ExceptionHandler(MealCapacityExceededException.class)
+    public ResponseEntity<ApiError> handleMealCapacityExceeded(MealCapacityExceededException exception,
+                                                               HttpServletRequest request) {
+        return createResponse(HttpStatus.CONFLICT, exception.getMessage(), request, Map.of());
+    }
+
     @ExceptionHandler(InvalidOrderException.class)
     public ResponseEntity<ApiError> handleInvalidOrder(InvalidOrderException exception,
                                                        HttpServletRequest request) {

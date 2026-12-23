@@ -44,6 +44,10 @@ GET /api/centres/{centreId}/orders?date=YYYY-MM-DD&status=PLACED&phone=...&page=
 
 `page` is zero-based (default `0`) and `size` defaults to `20` with a maximum of `100`. Results are sorted newest first by `createdAt`, then by order ID for stable pagination. Phone searches match the normalized stored number exactly; spaces, parentheses, periods, and hyphens are ignored. URL-encode a leading `+` in a phone query (for example, `%2B919876543210`).
 
+## Daily meal capacity
+
+Each order reserves its meal quantities for the centre and service date in the same transaction as the order. If a request exceeds the available capacity, the API returns `409 Conflict` and saves neither the order nor any partial reservations. The daily limit is snapshotted when the first order initializes usage for a meal and service date; changing a meal's limit later applies to service dates that have not yet been initialized, not to that existing date.
+
 ## Changelog and versioning
 
 See [`CHANGELOG.md`](CHANGELOG.md) for user-visible changes and [`version.properties`](version.properties) for the current project version. Update the changelog's `[Unreleased]` section in each user-facing PR and complete the changelog and version-impact sections in the pull-request template.

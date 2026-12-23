@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tdb.meals.dto.request.CreateOrderRequest;
 import com.tdb.meals.dto.request.MealTypeRequest;
 import com.tdb.meals.dto.request.OrderItemRequest;
+import com.tdb.meals.enums.OrderStatus;
 import com.tdb.meals.repository.MealOrderRepository;
 import com.tdb.meals.repository.MealTypeRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +20,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -463,6 +465,154 @@ class MealAndOrderApiIntegrationTest {
                 SELECT reserved_quantity FROM daily_meal_usage
                 WHERE centre_id = ? AND meal_type_id = ? AND service_date = ?
                 """, Long.class, 42L, mealTypeId, serviceDate));
+    }
+
+    @Test
+    void cancelsOrderOnceAndReleasesCapacity() throws Exception {
+        long mealTypeId = createMealType(42, "Breakfast", new BigDecimal("40.00"), true, 2);
+        LocalDate serviceDate = LocalDate.of(2026, 12, 23);
+        long orderId = createOrder(42, serviceDate, "9876543210", mealTypeId, 2);
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<Integer>> responses = IntStream.range(0, 2)
+                    .mapToObj(index -> executor.submit(() -> {
+                        ready.countDown();
+                        if (!start.await(10, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("Timed out waiting to start concurrent cancellations");
+                        }
+                        return mockMvc.perform(post("/api/orders/{orderId}/cancel", orderId))
+                                .andReturn().getResponse().getStatus();
+                    }))
+                    .toList();
+
+            assertTrue(ready.await(10, TimeUnit.SECONDS), "Both cancellation requests should be ready");
+            start.countDown();
+            for (Future<Integer> response : responses) {
+                assertEquals(200, response.get(30, TimeUnit.SECONDS));
+            }
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS), "Cancellation workers should terminate");
+        }
+
+        mockMvc.perform(get("/api/orders/{orderId}", orderId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(orderId))
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+
+        assertEquals(0L, jdbcTemplate.queryForObject("""
+                SELECT reserved_quantity FROM daily_meal_usage
+                WHERE centre_id = ? AND meal_type_id = ? AND service_date = ?
+                """, Long.class, 42L, mealTypeId, serviceDate));
+        createOrder(42, serviceDate, "9876543211", mealTypeId, 2);
+        assertEquals(2L, mealOrderRepository.count());
+        assertEquals(2L, jdbcTemplate.queryForObject("""
+                SELECT reserved_quantity FROM daily_meal_usage
+                WHERE centre_id = ? AND meal_type_id = ? AND service_date = ?
+                """, Long.class, 42L, mealTypeId, serviceDate));
+    }
+
+    @Test
+    void dailyCollectionReportExcludesCancelledOrdersAndUsesSavedPrices() throws Exception {
+        long breakfastId = createMealType(42, "Breakfast", new BigDecimal("40.25"), true, null);
+        long lunchId = createMealType(42, "Veg Lunch Thali", new BigDecimal("760.75"), true, null);
+        LocalDate serviceDate = LocalDate.of(2026, 12, 23);
+        long collectedOrderId = createOrder(42, serviceDate, "9876543210", breakfastId, 2);
+        CreateOrderRequest mixedOrder = new CreateOrderRequest(42L, serviceDate, "A Pilgrim", "9876543211",
+                "Main Dining Hall", List.of(new OrderItemRequest(breakfastId, 1),
+                new OrderItemRequest(lunchId, 1)));
+        MvcResult mixedOrderResult = mockMvc.perform(post("/api/orders")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(mixedOrder)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long cancelledOrderId = objectMapper.readTree(mixedOrderResult.getResponse().getContentAsString())
+                .get("id").asLong();
+        mockMvc.perform(post("/api/orders/{orderId}/cancel", cancelledOrderId))
+                .andExpect(status().isOk());
+        createOrder(42, serviceDate, "9876543212", lunchId);
+
+        mockMvc.perform(put("/api/centres/42/meal-types/{mealTypeId}", breakfastId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new MealTypeRequest("Breakfast", new BigDecimal("50.00"), true, null))))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/centres/42/meal-types/{mealTypeId}", lunchId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new MealTypeRequest("Veg Lunch Thali", new BigDecimal("900.00"), true, null))))
+                .andExpect(status().isOk());
+
+        MvcResult reportResult = mockMvc.perform(get("/api/centres/42/reports/daily-collection")
+                        .param("date", serviceDate.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.centreId").value(42))
+                .andExpect(jsonPath("$.serviceDate").value(serviceDate.toString()))
+                .andExpect(jsonPath("$.totalCollection").value(841.25))
+                .andExpect(jsonPath("$.mealTypes.length()").value(2))
+                .andExpect(jsonPath("$.mealTypes[0].mealTypeId").value(breakfastId))
+                .andExpect(jsonPath("$.mealTypes[0].quantity").value(2))
+                .andExpect(jsonPath("$.mealTypes[0].totalCollection").value(80.5))
+                .andExpect(jsonPath("$.mealTypes[1].mealTypeId").value(lunchId))
+                .andExpect(jsonPath("$.mealTypes[1].quantity").value(1))
+                .andExpect(jsonPath("$.mealTypes[1].totalCollection").value(760.75))
+                .andReturn();
+
+        JsonNode report = objectMapper.readTree(reportResult.getResponse().getContentAsString());
+        BigDecimal mealTotals = BigDecimal.ZERO;
+        for (JsonNode mealType : report.get("mealTypes")) {
+            mealTotals = mealTotals.add(mealType.get("totalCollection").decimalValue());
+        }
+        assertEquals(0, new BigDecimal("841.25").compareTo(mealTotals));
+        assertEquals(OrderStatus.PLACED, mealOrderRepository.findById(collectedOrderId).orElseThrow().getStatus());
+    }
+
+    @Test
+    void dailyCollectionReportUsesServiceDateForAnOrderAt0015Ist() throws Exception {
+        long mealTypeId = createMealType(42, "Breakfast", new BigDecimal("40.00"), true, null);
+        LocalDate serviceDate = LocalDate.of(2026, 12, 23);
+        long orderId = createOrder(42, serviceDate, "9876543210", mealTypeId);
+        jdbcTemplate.update("UPDATE meal_orders SET created_at = ? WHERE id = ?",
+                OffsetDateTime.parse("2026-12-23T00:15:00+05:30"), orderId);
+
+        mockMvc.perform(get("/api/centres/42/reports/daily-collection")
+                        .param("date", serviceDate.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalCollection").value(40.0))
+                .andExpect(jsonPath("$.mealTypes[0].quantity").value(1));
+
+        mockMvc.perform(get("/api/centres/42/reports/daily-collection")
+                        .param("date", serviceDate.minusDays(1).toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalCollection").value(0.0))
+                .andExpect(jsonPath("$.mealTypes").isEmpty());
+
+        mockMvc.perform(get("/api/centres/43/reports/daily-collection")
+                        .param("date", serviceDate.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalCollection").value(0.0))
+                .andExpect(jsonPath("$.mealTypes").isEmpty());
+    }
+
+    @Test
+    void validatesCancellationAndDailyReportRequestsWithSharedErrorShape() throws Exception {
+        mockMvc.perform(post("/api/orders/{orderId}/cancel", 0L))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        mockMvc.perform(post("/api/orders/{orderId}/cancel", 999L))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.validationErrors").isEmpty());
+
+        mockMvc.perform(get("/api/centres/42/reports/daily-collection"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.path").value("/api/centres/42/reports/daily-collection"));
     }
 
     private long createMealType(long centreId, String name, BigDecimal price, boolean active,

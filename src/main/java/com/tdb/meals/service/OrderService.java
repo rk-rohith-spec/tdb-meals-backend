@@ -95,6 +95,20 @@ public class OrderService {
         return toResponse(order);
     }
 
+    @Transactional
+    public OrderResponse cancel(Long orderId) {
+        MealOrder order = mealOrderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order " + orderId + " was not found"));
+        if (order.getStatus() == OrderStatus.PLACED) {
+            order.getLines().stream()
+                    .sorted(Comparator.comparing(line -> line.getMealType().getId()))
+                    .forEach(line -> dailyMealCapacityService.release(order.getCentreId(),
+                            line.getMealType().getId(), order.getServiceDate(), line.getQuantity()));
+            order.cancel();
+        }
+        return toResponse(order);
+    }
+
     @Transactional(readOnly = true)
     public OrderSearchResponse search(Long centreId, LocalDate serviceDate, OrderStatus status, String phone,
                                       int page, int size) {

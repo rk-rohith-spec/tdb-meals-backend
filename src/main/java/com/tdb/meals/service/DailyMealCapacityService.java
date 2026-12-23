@@ -39,4 +39,11 @@ public class DailyMealCapacityService {
             throw new MealCapacityExceededException(mealTypeId);
         }
     }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void release(Long centreId, Long mealTypeId, LocalDate serviceDate, int quantity) {
+        if (dailyMealUsageRepository.release(centreId, mealTypeId, serviceDate, quantity) != 1) {
+            throw new IllegalStateException("Daily meal capacity reservation could not be released");
+        }
+    }
 }

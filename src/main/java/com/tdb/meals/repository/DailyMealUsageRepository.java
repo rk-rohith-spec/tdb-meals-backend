@@ -39,4 +39,16 @@ public interface DailyMealUsageRepository extends JpaRepository<DailyMealUsage, 
             """, nativeQuery = true)
     int reserve(@Param("centreId") Long centreId, @Param("mealTypeId") Long mealTypeId,
                 @Param("serviceDate") LocalDate serviceDate, @Param("quantity") int quantity);
+
+    @Modifying
+    @Query(value = """
+            UPDATE daily_meal_usage
+            SET reserved_quantity = reserved_quantity - :quantity
+            WHERE centre_id = :centreId
+              AND meal_type_id = :mealTypeId
+              AND service_date = :serviceDate
+              AND reserved_quantity >= :quantity
+            """, nativeQuery = true)
+    int release(@Param("centreId") Long centreId, @Param("mealTypeId") Long mealTypeId,
+                @Param("serviceDate") LocalDate serviceDate, @Param("quantity") int quantity);
 }

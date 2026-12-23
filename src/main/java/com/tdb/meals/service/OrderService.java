@@ -1,0 +1,90 @@
+package com.tdb.meals.service;
+
+import com.tdb.meals.dto.request.CreateOrderRequest;
+import com.tdb.meals.dto.request.OrderItemRequest;
+import com.tdb.meals.dto.response.OrderLineResponse;
+import com.tdb.meals.dto.response.OrderResponse;
+import com.tdb.meals.entity.MealOrder;
+import com.tdb.meals.entity.MealType;
+import com.tdb.meals.entity.OrderLine;
+import com.tdb.meals.enums.OrderStatus;
+import com.tdb.meals.exception.InactiveMealTypeException;
+import com.tdb.meals.exception.InvalidOrderException;
+import com.tdb.meals.exception.ResourceNotFoundException;
+import com.tdb.meals.repository.MealOrderRepository;
+import com.tdb.meals.repository.MealTypeRepository;
+import com.tdb.meals.util.PhoneNumberNormalizer;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+@Service
+public class OrderService {
+
+    private final MealTypeRepository mealTypeRepository;
+    private final MealOrderRepository mealOrderRepository;
+
+    public OrderService(MealTypeRepository mealTypeRepository, MealOrderRepository mealOrderRepository) {
+        this.mealTypeRepository = mealTypeRepository;
+        this.mealOrderRepository = mealOrderRepository;
+    }
+
+    @Transactional
+    public OrderResponse create(CreateOrderRequest request) {
+        Set<Long> mealTypeIds = new HashSet<>();
+        for (OrderItemRequest item : request.items()) {
+            if (!mealTypeIds.add(item.mealTypeId())) {
+                throw new InvalidOrderException("A meal type may only appear once in an order");
+            }
+        }
+
+        List<MealType> mealTypes = mealTypeRepository.findByCentreIdAndIdIn(request.centreId(), mealTypeIds);
+        if (mealTypes.size() != mealTypeIds.size()) {
+            throw new ResourceNotFoundException("One or more meal types were not found for the requested centre");
+        }
+
+        Map<Long, MealType> mealsById = new HashMap<>();
+        mealTypes.forEach(mealType -> mealsById.put(mealType.getId(), mealType));
+
+        BigDecimal total = BigDecimal.ZERO.setScale(2);
+        for (OrderItemRequest item : request.items()) {
+            MealType mealType = mealsById.get(item.mealTypeId());
+            if (!mealType.isActive()) {
+                throw new InactiveMealTypeException("Meal type " + mealType.getId() + " is inactive");
+            }
+            total = total.add(mealType.getPrice().multiply(BigDecimal.valueOf(item.quantity())));
+        }
+
+        MealOrder order = new MealOrder(request.centreId(), request.serviceDate(), request.pilgrimName().trim(),
+                PhoneNumberNormalizer.normalize(request.phone()), request.collectionHall().trim(), total);
+        for (OrderItemRequest item : request.items()) {
+            MealType mealType = mealsById.get(item.mealTypeId());
+            order.addLine(new OrderLine(mealType, item.quantity(), mealType.getPrice()));
+        }
+
+        return toResponse(mealOrderRepository.save(order));
+    }
+
+    @Transactional(readOnly = true)
+    public OrderResponse getById(Long orderId) {
+        MealOrder order = mealOrderRepository.findByIdWithLines(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order " + orderId + " was not found"));
+        return toResponse(order);
+    }
+
+    private static OrderResponse toResponse(MealOrder order) {
+        List<OrderLineResponse> lines = order.getLines().stream()
+                .map(line -> new OrderLineResponse(line.getMealType().getId(), line.getMealTypeName(),
+                        line.getQuantity(), line.getUnitPrice(), line.getLineTotal()))
+                .toList();
+        return new OrderResponse(order.getId(), order.getCentreId(), order.getServiceDate(), order.getPilgrimName(),
+                order.getPhone(), order.getCollectionHall(), order.getStatus(), order.getTotal(),
+                order.getCreatedAt(), lines);
+    }
+}

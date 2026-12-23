@@ -5,19 +5,17 @@ Backend API for TDB Vegetarian Meal Coupon Pre-order Service
 
 - Java 17
 - Maven 3.8 or newer
-- PostgreSQL 15 or newer
+- H2 (included as an application dependency; no separate database server is required)
 
 ## Database configuration
 
-Create a PostgreSQL database and a user with permission to connect to it. Configure the application with environment variables; credentials are not stored in the repository:
+The application uses a file-backed H2 database at `./data/tdb-meals` by default, so data is retained between restarts. H2 runs in PostgreSQL compatibility mode for smoother SQL portability. No PostgreSQL server or database credentials are required. To use a different H2 database URL, set `DB_URL`:
 
 ```bash
-export DB_URL=jdbc:postgresql://localhost:5432/tdb_meals
-export DB_USERNAME=<database-user>
-export DB_PASSWORD=<database-password>
+export DB_URL='jdbc:h2:file:./data/tdb-meals;MODE=PostgreSQL'
 ```
 
-The application uses Flyway for schema migrations and Hibernate schema validation. The initial migration establishes the Flyway baseline; feature-specific tables are added with their corresponding feature work.
+The application uses Flyway for schema migrations and Hibernate schema validation. Test runs use an isolated in-memory H2 database. H2 is intended for this local assessment application; a production or multi-instance deployment should use a database designed and tested for that workload.
 
 ## Run and test
 
@@ -35,6 +33,12 @@ mvn clean verify
 ```
 
 The application listens on port `8080` by default. Override it with `SERVER_PORT`. OpenAPI documentation will be available at `/swagger-ui.html` when the service is running.
+
+## Security and assumptions
+
+Authentication and authorization are out of scope for this assessment. Do not expose this API to untrusted networks or treat it as production-secured without adding an appropriate access-control layer.
+
+For the supplied order example, `2 × 760 + 1 × 40` equals `1,560`; the PDF's `160` appears to be a typo, so the stated quantities and prices are treated as authoritative.
 
 ## Pull requests
 

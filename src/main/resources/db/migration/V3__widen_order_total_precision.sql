@@ -1,0 +1,2 @@
+ALTER TABLE meal_orders
+    ALTER COLUMN total TYPE NUMERIC(22, 2);

@@ -25,3 +25,13 @@ replay_pid*
 
 # Maven
 target/
+
+# Local environment files may contain credentials
+.env
+.env.*
+!.env.example
+
+# Local H2 database files
+/data/
+*.mv.db
+*.trace.db

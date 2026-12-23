@@ -2,17 +2,25 @@ package com.tdb.meals.exception;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -20,6 +28,8 @@ import java.util.Map;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiError> handleValidation(MethodArgumentNotValidException exception,
@@ -67,6 +77,30 @@ public class ApiExceptionHandler {
         return createResponse(HttpStatus.BAD_REQUEST, "Malformed request body", request, Map.of());
     }
 
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiError> handleMethodNotAllowed(HttpRequestMethodNotSupportedException exception,
+                                                           HttpServletRequest request) {
+        return createResponse(HttpStatus.METHOD_NOT_ALLOWED, "HTTP method is not supported for this resource",
+                request, Map.of(), exception.getHeaders());
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiError> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException exception,
+                                                               HttpServletRequest request) {
+        return createResponse(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Request media type is not supported",
+                request, Map.of(), exception.getHeaders());
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+    public ResponseEntity<Void> handleNotAcceptable() {
+        return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE).build();
+    }
+
+    @ExceptionHandler({NoHandlerFoundException.class, NoResourceFoundException.class})
+    public ResponseEntity<ApiError> handleRouteNotFound(Exception exception, HttpServletRequest request) {
+        return createResponse(HttpStatus.NOT_FOUND, "Route was not found", request, Map.of());
+    }
+
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ApiError> handleNotFound(ResourceNotFoundException exception,
                                                    HttpServletRequest request) {
@@ -99,14 +133,22 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handleUnexpected(Exception exception, HttpServletRequest request) {
+        LOGGER.error("Unhandled exception for {} {}", request.getMethod(), request.getRequestURI(), exception);
         return createResponse(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected server error", request, Map.of());
     }
 
     private ResponseEntity<ApiError> createResponse(HttpStatus status, String message,
                                                     HttpServletRequest request,
                                                     Map<String, String> validationErrors) {
+        return createResponse(status, message, request, validationErrors, HttpHeaders.EMPTY);
+    }
+
+    private ResponseEntity<ApiError> createResponse(HttpStatus status, String message,
+                                                    HttpServletRequest request,
+                                                    Map<String, String> validationErrors,
+                                                    HttpHeaders headers) {
         ApiError body = new ApiError(Instant.now(), status.value(), status.getReasonPhrase(), message,
                 request.getRequestURI(), validationErrors);
-        return ResponseEntity.status(status).body(body);
+        return ResponseEntity.status(status).headers(headers).body(body);
     }
 }

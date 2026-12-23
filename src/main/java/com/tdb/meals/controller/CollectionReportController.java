@@ -26,9 +26,9 @@ public class CollectionReportController {
     }
 
     @GetMapping("/daily-collection")
-    public CollectionReportResponse dailyCollection(
+    public CollectionReportResponse dailyExpectedCollection(
             @PathVariable @Positive Long centreId,
             @RequestParam @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
-        return collectionReportService.dailyCollection(centreId, date);
+        return collectionReportService.dailyExpectedCollection(centreId, date);
     }
 }

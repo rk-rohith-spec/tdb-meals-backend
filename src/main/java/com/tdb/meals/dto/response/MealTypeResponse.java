@@ -8,6 +8,7 @@ public record MealTypeResponse(
         String name,
         BigDecimal price,
         boolean active,
-        Integer dailyLimit
+        Integer dailyLimit,
+        boolean vegetarian
 ) {
 }

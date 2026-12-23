@@ -7,7 +7,7 @@ import java.util.List;
 public record CollectionReportResponse(
         Long centreId,
         LocalDate serviceDate,
-        BigDecimal totalCollection,
+        BigDecimal expectedCollectionAmount,
         List<MealTypeCollectionResponse> mealTypes
 ) {
 }

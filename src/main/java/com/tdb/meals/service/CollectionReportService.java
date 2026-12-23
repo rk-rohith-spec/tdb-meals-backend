@@ -22,20 +22,20 @@ public class CollectionReportService {
     }
 
     @Transactional(readOnly = true)
-    public CollectionReportResponse dailyCollection(Long centreId, LocalDate serviceDate) {
+    public CollectionReportResponse dailyExpectedCollection(Long centreId, LocalDate serviceDate) {
         List<MealTypeCollectionResponse> mealTypes = mealOrderRepository
-                .findCollectionByCentreAndDateAndStatus(centreId, serviceDate, OrderStatus.PLACED)
+                .findExpectedCollectionByCentreAndDateAndStatus(centreId, serviceDate, OrderStatus.PLACED)
                 .stream()
                 .map(CollectionReportService::toResponse)
                 .toList();
-        BigDecimal totalCollection = mealTypes.stream()
-                .map(MealTypeCollectionResponse::totalCollection)
+        BigDecimal expectedCollectionAmount = mealTypes.stream()
+                .map(MealTypeCollectionResponse::expectedCollectionAmount)
                 .reduce(BigDecimal.ZERO.setScale(2), BigDecimal::add);
-        return new CollectionReportResponse(centreId, serviceDate, totalCollection, mealTypes);
+        return new CollectionReportResponse(centreId, serviceDate, expectedCollectionAmount, mealTypes);
     }
 
     private static MealTypeCollectionResponse toResponse(MealTypeCollectionProjection projection) {
         return new MealTypeCollectionResponse(projection.getMealTypeId(), projection.getMealTypeName(),
-                projection.getQuantity(), projection.getTotalCollection());
+                projection.getQuantity(), projection.getExpectedCollectionAmount());
     }
 }

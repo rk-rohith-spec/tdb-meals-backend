@@ -29,25 +29,31 @@ public class MealType {
     @Column(nullable = false)
     private boolean active;
 
+    @Column(nullable = false)
+    private boolean vegetarian;
+
     @Column(name = "daily_limit")
     private Integer dailyLimit;
 
     protected MealType() {
     }
 
-    public MealType(Long centreId, String name, BigDecimal price, boolean active, Integer dailyLimit) {
+    public MealType(Long centreId, String name, BigDecimal price, boolean active, Integer dailyLimit,
+                    boolean vegetarian) {
         this.centreId = centreId;
         this.name = name;
         this.price = price;
         this.active = active;
         this.dailyLimit = dailyLimit;
+        this.vegetarian = vegetarian;
     }
 
-    public void update(String name, BigDecimal price, boolean active, Integer dailyLimit) {
+    public void update(String name, BigDecimal price, boolean active, Integer dailyLimit, boolean vegetarian) {
         this.name = name;
         this.price = price;
         this.active = active;
         this.dailyLimit = dailyLimit;
+        this.vegetarian = vegetarian;
     }
 
     public Long getId() {
@@ -68,6 +74,10 @@ public class MealType {
 
     public boolean isActive() {
         return active;
+    }
+
+    public boolean isVegetarian() {
+        return vegetarian;
     }
 
     public Integer getDailyLimit() {

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -33,10 +34,12 @@ import java.util.stream.IntStream;
 
 import static org.hamcrest.Matchers.hasKey;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -74,9 +77,10 @@ class MealAndOrderApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(mealTypeId))
                 .andExpect(jsonPath("$[0].name").value("Breakfast"))
-                .andExpect(jsonPath("$[0].active").value(true));
+                .andExpect(jsonPath("$[0].active").value(true))
+                .andExpect(jsonPath("$[0].vegetarian").value(true));
 
-        MealTypeRequest update = new MealTypeRequest("Breakfast Special", new BigDecimal("45.00"), false, 25);
+        MealTypeRequest update = new MealTypeRequest("Breakfast Special", new BigDecimal("45.00"), false, 25, true);
         mockMvc.perform(put("/api/centres/42/meal-types/{mealTypeId}", mealTypeId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(update)))
@@ -84,7 +88,8 @@ class MealAndOrderApiIntegrationTest {
                 .andExpect(jsonPath("$.name").value("Breakfast Special"))
                 .andExpect(jsonPath("$.price").value(45.0))
                 .andExpect(jsonPath("$.active").value(false))
-                .andExpect(jsonPath("$.dailyLimit").value(25));
+                .andExpect(jsonPath("$.dailyLimit").value(25))
+                .andExpect(jsonPath("$.vegetarian").value(true));
 
         mockMvc.perform(get("/api/centres/43/meal-types"))
                 .andExpect(status().isOk())
@@ -99,6 +104,43 @@ class MealAndOrderApiIntegrationTest {
     }
 
     @Test
+    void rejectsNonVegetarianAndUnclassifiedMealTypes() throws Exception {
+        mockMvc.perform(post("/api/centres/42/meal-types")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Non-vegetarian meal","price":100.00,"active":true,"vegetarian":false}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.validationErrors.request").value("One or more request parameters are invalid"));
+
+        mockMvc.perform(post("/api/centres/42/meal-types")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Unclassified meal","price":100.00,"active":true}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.validationErrors.request").value("One or more request parameters are invalid"));
+
+        long mealTypeId = createMealType(42, "Breakfast", new BigDecimal("40.00"), true, null);
+        mockMvc.perform(put("/api/centres/42/meal-types/{mealTypeId}", mealTypeId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Non-vegetarian meal","price":100.00,"active":true,"vegetarian":false}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.validationErrors.request").value("One or more request parameters are invalid"));
+    }
+
+    @Test
+    void databaseConstraintRejectsNonVegetarianMealTypes() {
+        assertThrows(DataIntegrityViolationException.class, () -> jdbcTemplate.update("""
+                INSERT INTO meal_types (centre_id, name, price, active, vegetarian)
+                VALUES (42, 'Non-vegetarian meal', 100.00, TRUE, FALSE)
+                """));
+    }
+
+    @Test
     void createsAndRetrievesOrderUsingServerCalculatedTotalAndPriceSnapshots() throws Exception {
         long lunchId = createMealType(42, "Veg Lunch Thali", new BigDecimal("760.00"), true, null);
         long breakfastId = createMealType(42, "Breakfast", new BigDecimal("40.00"), true, null);
@@ -110,7 +152,7 @@ class MealAndOrderApiIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.total").value(1560.0))
+                .andExpect(jsonPath("$.totalAmount").value(1560.0))
                 .andExpect(jsonPath("$.phone").value("+919876543210"))
                 .andExpect(jsonPath("$.lines[0].unitPrice").value(760.0))
                 .andExpect(jsonPath("$.lines[0].lineTotal").value(1520.0))
@@ -118,7 +160,8 @@ class MealAndOrderApiIntegrationTest {
 
         JsonNode created = objectMapper.readTree(result.getResponse().getContentAsString());
         long orderId = created.get("id").asLong();
-        MealTypeRequest updatedLunch = new MealTypeRequest("Updated Thali", new BigDecimal("999.00"), true, null);
+        MealTypeRequest updatedLunch = new MealTypeRequest("Updated Thali", new BigDecimal("999.00"), true, null,
+                true);
         mockMvc.perform(put("/api/centres/42/meal-types/{mealTypeId}", lunchId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(updatedLunch)))
@@ -129,7 +172,7 @@ class MealAndOrderApiIntegrationTest {
                 .andExpect(jsonPath("$.id").value(orderId))
                 .andExpect(jsonPath("$.serviceDate").value("2026-12-23"))
                 .andExpect(jsonPath("$.status").value("PLACED"))
-                .andExpect(jsonPath("$.total").value(1560.0))
+                .andExpect(jsonPath("$.totalAmount").value(1560.0))
                 .andExpect(jsonPath("$.lines[0].mealTypeName").value("Veg Lunch Thali"))
                 .andExpect(jsonPath("$.lines[0].unitPrice").value(760.0))
                 .andExpect(jsonPath("$.lines.length()").value(2));
@@ -167,6 +210,78 @@ class MealAndOrderApiIntegrationTest {
                 .andExpect(jsonPath("$.validationErrors", hasKey("pilgrimName")))
                 .andExpect(jsonPath("$.validationErrors", hasKey("phone")))
                 .andExpect(jsonPath("$.validationErrors", hasKey("items")));
+    }
+
+    @Test
+    void acceptsFormattedIndianNumbersAndNormalizesThemToE164() throws Exception {
+        long mealTypeId = createMealType(42, "Breakfast", new BigDecimal("40.00"), true, null);
+        LocalDate serviceDate = LocalDate.of(2026, 12, 23);
+        CreateOrderRequest request = new CreateOrderRequest(42L, serviceDate, "A Pilgrim", "98765-43210",
+                "Main Dining Hall", List.of(new OrderItemRequest(mealTypeId, 1)));
+
+        MvcResult result = mockMvc.perform(post("/api/orders")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.phone").value("+919876543210"))
+                .andReturn();
+        long orderId = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asLong();
+
+        mockMvc.perform(get("/api/centres/42/orders")
+                        .param("date", serviceDate.toString())
+                        .param("phone", "+91 (98765) 43210"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(orderId));
+
+        CreateOrderRequest invalidRequest = new CreateOrderRequest(42L, serviceDate, "A Pilgrim", "1234567890",
+                "Main Dining Hall", List.of(new OrderItemRequest(mealTypeId, 1)));
+        mockMvc.perform(post("/api/orders")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(invalidRequest)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.validationErrors", hasKey("phone")));
+
+        mockMvc.perform(get("/api/centres/42/orders")
+                        .param("date", serviceDate.toString())
+                        .param("phone", "+1 98765-43210"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.validationErrors").exists());
+    }
+
+    @Test
+    void mapsUnsupportedMethodToSharedMethodNotAllowedError() throws Exception {
+        mockMvc.perform(put("/api/centres/42/meal-types"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.status").value(405))
+                .andExpect(jsonPath("$.error").value("Method Not Allowed"))
+                .andExpect(jsonPath("$.path").value("/api/centres/42/meal-types"));
+    }
+
+    @Test
+    void mapsUnsupportedMediaTypeToSharedError() throws Exception {
+        mockMvc.perform(post("/api/orders")
+                        .contentType(MediaType.TEXT_PLAIN)
+                        .content("not-json"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.status").value(415))
+                .andExpect(jsonPath("$.error").value("Unsupported Media Type"))
+                .andExpect(jsonPath("$.path").value("/api/orders"));
+    }
+
+    @Test
+    void returnsBodylessNotAcceptableWhenJsonIsRejected() throws Exception {
+        mockMvc.perform(get("/api/centres/42/meal-types").accept(MediaType.APPLICATION_XML))
+                .andExpect(status().isNotAcceptable())
+                .andExpect(content().string(""));
+    }
+
+    @Test
+    void mapsUnmappedRouteToSharedNotFoundError() throws Exception {
+        mockMvc.perform(get("/api/does-not-exist"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.error").value("Not Found"))
+                .andExpect(jsonPath("$.path").value("/api/does-not-exist"));
     }
 
     @Test
@@ -243,8 +358,8 @@ class MealAndOrderApiIntegrationTest {
                 .andReturn();
 
         String responseBody = retrievedResult.getResponse().getContentAsString();
-        assertTrue(responseBody.contains("\"total\":" + expectedTotal.toPlainString()));
-        assertEquals(expectedTotal, mealOrderRepository.findById(orderId).orElseThrow().getTotal());
+        assertTrue(responseBody.contains("\"totalAmount\":" + expectedTotal.toPlainString()));
+        assertEquals(expectedTotal, mealOrderRepository.findById(orderId).orElseThrow().getTotalAmount());
     }
 
     @Test
@@ -392,7 +507,7 @@ class MealAndOrderApiIntegrationTest {
         LocalDate serviceDate = LocalDate.of(2026, 12, 23);
         createOrder(42, serviceDate, "9876543210", mealTypeId, 4);
 
-        MealTypeRequest updatedMeal = new MealTypeRequest("Breakfast", new BigDecimal("40.00"), true, 10);
+        MealTypeRequest updatedMeal = new MealTypeRequest("Breakfast", new BigDecimal("40.00"), true, 10, true);
         mockMvc.perform(put("/api/centres/42/meal-types/{mealTypeId}", mealTypeId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(updatedMeal)))
@@ -539,12 +654,13 @@ class MealAndOrderApiIntegrationTest {
         mockMvc.perform(put("/api/centres/42/meal-types/{mealTypeId}", breakfastId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
-                                new MealTypeRequest("Breakfast", new BigDecimal("50.00"), true, null))))
+                                new MealTypeRequest("Updated Breakfast", new BigDecimal("50.00"), true, null, true))))
                 .andExpect(status().isOk());
         mockMvc.perform(put("/api/centres/42/meal-types/{mealTypeId}", lunchId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
-                                new MealTypeRequest("Veg Lunch Thali", new BigDecimal("900.00"), true, null))))
+                                new MealTypeRequest("Updated Veg Lunch Thali", new BigDecimal("900.00"), true,
+                                        null, true))))
                 .andExpect(status().isOk());
 
         MvcResult reportResult = mockMvc.perform(get("/api/centres/42/reports/daily-collection")
@@ -552,23 +668,52 @@ class MealAndOrderApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.centreId").value(42))
                 .andExpect(jsonPath("$.serviceDate").value(serviceDate.toString()))
-                .andExpect(jsonPath("$.totalCollection").value(841.25))
+                .andExpect(jsonPath("$.expectedCollectionAmount").value(841.25))
                 .andExpect(jsonPath("$.mealTypes.length()").value(2))
                 .andExpect(jsonPath("$.mealTypes[0].mealTypeId").value(breakfastId))
+                .andExpect(jsonPath("$.mealTypes[0].mealTypeName").value("Breakfast"))
                 .andExpect(jsonPath("$.mealTypes[0].quantity").value(2))
-                .andExpect(jsonPath("$.mealTypes[0].totalCollection").value(80.5))
+                .andExpect(jsonPath("$.mealTypes[0].expectedCollectionAmount").value(80.5))
                 .andExpect(jsonPath("$.mealTypes[1].mealTypeId").value(lunchId))
+                .andExpect(jsonPath("$.mealTypes[1].mealTypeName").value("Veg Lunch Thali"))
                 .andExpect(jsonPath("$.mealTypes[1].quantity").value(1))
-                .andExpect(jsonPath("$.mealTypes[1].totalCollection").value(760.75))
+                .andExpect(jsonPath("$.mealTypes[1].expectedCollectionAmount").value(760.75))
                 .andReturn();
 
         JsonNode report = objectMapper.readTree(reportResult.getResponse().getContentAsString());
         BigDecimal mealTotals = BigDecimal.ZERO;
         for (JsonNode mealType : report.get("mealTypes")) {
-            mealTotals = mealTotals.add(mealType.get("totalCollection").decimalValue());
+            mealTotals = mealTotals.add(mealType.get("expectedCollectionAmount").decimalValue());
         }
         assertEquals(0, new BigDecimal("841.25").compareTo(mealTotals));
         assertEquals(OrderStatus.PLACED, mealOrderRepository.findById(collectedOrderId).orElseThrow().getStatus());
+    }
+
+    @Test
+    void dailyExpectedCollectionSeparatesMealNameSnapshotsAfterRename() throws Exception {
+        long mealTypeId = createMealType(42, "Breakfast", new BigDecimal("40.00"), true, null);
+        LocalDate serviceDate = LocalDate.of(2026, 12, 23);
+        createOrder(42, serviceDate, "9876543210", mealTypeId);
+
+        MealTypeRequest renamedMeal = new MealTypeRequest("Morning Meal", new BigDecimal("50.00"), true, null,
+                true);
+        mockMvc.perform(put("/api/centres/42/meal-types/{mealTypeId}", mealTypeId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(renamedMeal)))
+                .andExpect(status().isOk());
+        createOrder(42, serviceDate, "9876543211", mealTypeId);
+
+        mockMvc.perform(get("/api/centres/42/reports/daily-collection")
+                        .param("date", serviceDate.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.expectedCollectionAmount").value(90.0))
+                .andExpect(jsonPath("$.mealTypes.length()").value(2))
+                .andExpect(jsonPath("$.mealTypes[0].mealTypeId").value(mealTypeId))
+                .andExpect(jsonPath("$.mealTypes[0].mealTypeName").value("Breakfast"))
+                .andExpect(jsonPath("$.mealTypes[0].expectedCollectionAmount").value(40.0))
+                .andExpect(jsonPath("$.mealTypes[1].mealTypeId").value(mealTypeId))
+                .andExpect(jsonPath("$.mealTypes[1].mealTypeName").value("Morning Meal"))
+                .andExpect(jsonPath("$.mealTypes[1].expectedCollectionAmount").value(50.0));
     }
 
     @Test
@@ -582,19 +727,19 @@ class MealAndOrderApiIntegrationTest {
         mockMvc.perform(get("/api/centres/42/reports/daily-collection")
                         .param("date", serviceDate.toString()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalCollection").value(40.0))
+                .andExpect(jsonPath("$.expectedCollectionAmount").value(40.0))
                 .andExpect(jsonPath("$.mealTypes[0].quantity").value(1));
 
-        mockMvc.perform(get("/api/centres/42/reports/daily-collection")
+        mockMvc.perform(get("/api/centres/43/reports/daily-collection")
                         .param("date", serviceDate.minusDays(1).toString()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalCollection").value(0.0))
+                .andExpect(jsonPath("$.expectedCollectionAmount").value(0.0))
                 .andExpect(jsonPath("$.mealTypes").isEmpty());
 
         mockMvc.perform(get("/api/centres/43/reports/daily-collection")
                         .param("date", serviceDate.toString()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalCollection").value(0.0))
+                .andExpect(jsonPath("$.expectedCollectionAmount").value(0.0))
                 .andExpect(jsonPath("$.mealTypes").isEmpty());
     }
 
@@ -617,7 +762,7 @@ class MealAndOrderApiIntegrationTest {
 
     private long createMealType(long centreId, String name, BigDecimal price, boolean active,
                                 Integer dailyLimit) throws Exception {
-        MealTypeRequest request = new MealTypeRequest(name, price, active, dailyLimit);
+        MealTypeRequest request = new MealTypeRequest(name, price, active, dailyLimit, true);
         MvcResult result = mockMvc.perform(post("/api/centres/{centreId}/meal-types", centreId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))

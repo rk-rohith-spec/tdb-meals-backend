@@ -6,6 +6,6 @@ public record MealTypeCollectionResponse(
         Long mealTypeId,
         String mealTypeName,
         Long quantity,
-        BigDecimal totalCollection
+        BigDecimal expectedCollectionAmount
 ) {
 }

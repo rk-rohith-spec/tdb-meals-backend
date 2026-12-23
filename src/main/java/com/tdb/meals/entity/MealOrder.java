@@ -47,8 +47,8 @@ public class MealOrder {
     @Column(nullable = false, length = 16)
     private OrderStatus status = OrderStatus.PLACED;
 
-    @Column(nullable = false, precision = 22, scale = 2)
-    private BigDecimal total;
+    @Column(name = "total", nullable = false, precision = 22, scale = 2)
+    private BigDecimal totalAmount;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -60,13 +60,13 @@ public class MealOrder {
     }
 
     public MealOrder(Long centreId, LocalDate serviceDate, String pilgrimName, String phone,
-                     String collectionHall, BigDecimal total) {
+                     String collectionHall, BigDecimal totalAmount) {
         this.centreId = centreId;
         this.serviceDate = serviceDate;
         this.pilgrimName = pilgrimName;
         this.phone = phone;
         this.collectionHall = collectionHall;
-        this.total = total;
+        this.totalAmount = totalAmount;
     }
 
     public void addLine(OrderLine line) {
@@ -113,8 +113,8 @@ public class MealOrder {
         return status;
     }
 
-    public BigDecimal getTotal() {
-        return total;
+    public BigDecimal getTotalAmount() {
+        return totalAmount;
     }
 
     public Instant getCreatedAt() {

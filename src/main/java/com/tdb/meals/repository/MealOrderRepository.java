@@ -31,18 +31,18 @@ public interface MealOrderRepository extends JpaRepository<MealOrder, Long>, Jpa
 
     @Query("""
             select line.mealType.id as mealTypeId,
-                   line.mealType.name as mealTypeName,
+                   line.mealTypeName as mealTypeName,
                    sum(line.quantity) as quantity,
-                   sum(line.unitPrice * line.quantity) as totalCollection
+                   sum(line.unitPrice * line.quantity) as expectedCollectionAmount
             from OrderLine line
             join line.order mealOrder
             where mealOrder.centreId = :centreId
               and mealOrder.serviceDate = :serviceDate
               and mealOrder.status = :status
-            group by line.mealType.id, line.mealType.name
-            order by line.mealType.id
+            group by line.mealType.id, line.mealTypeName
+            order by line.mealType.id, line.mealTypeName
             """)
-    List<MealTypeCollectionProjection> findCollectionByCentreAndDateAndStatus(
+    List<MealTypeCollectionProjection> findExpectedCollectionByCentreAndDateAndStatus(
             @Param("centreId") Long centreId, @Param("serviceDate") LocalDate serviceDate,
             @Param("status") OrderStatus status);
 }

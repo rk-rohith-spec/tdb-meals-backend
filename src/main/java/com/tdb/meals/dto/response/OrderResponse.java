@@ -15,7 +15,7 @@ public record OrderResponse(
         String phone,
         String collectionHall,
         OrderStatus status,
-        BigDecimal total,
+        BigDecimal totalAmount,
         Instant createdAt,
         List<OrderLineResponse> lines
 ) {

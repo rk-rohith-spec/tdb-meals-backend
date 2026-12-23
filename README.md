@@ -34,6 +34,12 @@ mvn clean verify
 
 The application listens on port `8080` by default. Override it with `SERVER_PORT`. OpenAPI documentation will be available at `/swagger-ui.html` when the service is running.
 
+## Changelog and versioning
+
+See [`CHANGELOG.md`](CHANGELOG.md) for user-visible changes and [`version.properties`](version.properties) for the current project version. Update the changelog's `[Unreleased]` section in each user-facing PR and complete the changelog and version-impact sections in the pull-request template.
+
+The Maven version and `version.properties` remain `0.0.1-SNAPSHOT` while the four assessment features are developed; feature PRs do not bump either version. Before a release, update both to the same SemVer version and add a dated heading such as `## [0.1.0] - YYYY-MM-DD` to `CHANGELOG.md`; create a matching annotated Git tag (`v0.1.0`) for the GitHub Release. After P1–P4 are complete, the first assessment release is `0.1.0`. For subsequent pre-`1.0.0` releases, increment the minor version for feature or incompatible changes and the patch version for fixes; after `1.0.0`, use standard SemVer (major for incompatible changes, minor for backward-compatible features, patch for fixes). Keep the Maven version, `version.properties`, changelog release heading, and Git tag aligned.
+
 ## Security and assumptions
 
 Authentication and authorization are out of scope for this assessment. Do not expose this API to untrusted networks or treat it as production-secured without adding an appropriate access-control layer.
